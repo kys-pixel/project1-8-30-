@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { margin: 0; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <div id="stats" style="
+    position: fixed;
+    top: 10px;
+    left: 10px;
+    color: white;
+    font-family: monospace;
+    font-size: 16px;
+    background: rgba(0,0,0,0.5);
+    padding: 8px 12px;
+    border-radius: 4px;
+    z-index: 100;
+  ">
+    Frame: -- <br>
+    Sequence: --
+  </div>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.js"
+      }
+    }
+  </script>
+  
+  <script type="module">
+    import * as THREE from "three";
+
+    // 1. Scene 만들기 (힌트: new THREE.Scene())
+    const scene = new THREE.Scene();
+
+    // 2. Camera 만들기
+    // PerspectiveCamera(시야각, 화면 비율, 가까운 clip, 먼 clip)
+    const camera = new THREE.PerspectiveCamera(
+      75,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      1000
+    );
+    camera.position.set(0, 50, 80);  // 카메라를 위쪽 뒤에서 내려다보는 위치로
+    camera.lookAt(0, 0, 0);          // 원점을 바라보게
+
+    // 3. Renderer 만들기 (힌트: new THREE.WebGLRenderer())
+    const renderer = new THREE.WebGLRenderer();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);  // 화면에 캔버스 삽입
+
+    // // 테스트용 정육면체 하나 만들어서 화면에 뭔가 보이는지 확인
+    // const geometry = new THREE.BoxGeometry(5, 5, 5);
+    // const material = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
+    // const cube = new THREE.Mesh(geometry, material);
+    // scene.add(cube);
+
+
+    const ws = new WebSocket("wss://fuzzy-fishstick-vpqrjvpx74g426x5r-8765.app.github.dev/");
+    let latestFrames = { Home: null, Away: null };  // 팀별로 따로 저장
+    let ballLastUpdate = { Home: 0, Away: 0 };  // 공도 팀별로 (각자의 ball이 있으니까)
+
+    ws.onopen = () => {
+      console.log("WebSocket 연결됨!");
+    };
+
+    ws.onmessage = (event) => {
+      const frame = JSON.parse(event.data);
+      const team = frame.team;  // "Home" 또는 "Away"
+      
+      latestFrames[team] = frame;  // 해당 팀 자리에만 저장, 다른 팀은 안 건드림
+      
+      const now = Date.now();
+      frame.players.forEach((player) => {
+        playerLastUpdate[player.id] = now;  // player.id 자체가 이미 "Home_Player1"처럼 고유하니 그대로 사용 가능
+      });
+      
+      if (frame.ball.x !== null && frame.ball.y !== null) {
+        ballLastUpdate[team] = now;
+      }
+      
+      // 화면 표시도 팀별로 구분해서
+      document.getElementById("stats").innerHTML = 
+        `Home - Frame: ${latestFrames.Home?.frame ?? "-"}, Seq: ${latestFrames.Home?.sequence ?? "-"} <br>
+        Away - Frame: ${latestFrames.Away?.frame ?? "-"}, Seq: ${latestFrames.Away?.sequence ?? "-"}`;
+    };
+
+    // function getColorForPlayer(playerId) {
+    //   // "Player7" → 7 처럼 숫자 부분만 추출
+    //   const num = parseInt(playerId.replace("Player", ""));
+      
+    //   // HSL 색상 모델을 이용하면 숫자를 색상환에 고르게 분산시키기 좋음
+    //   const hue = (num * 137.5) % 360;  // 137.5는 "골든 앵글"이라고 불리는 값, 색이 최대한 겹치지 않게 퍼지게 해줌
+    //   return new THREE.Color(`hsl(${hue}, 80%, 60%)`);
+    //   // return 0X0000FF;
+    // }
+    function getColorForTeam(playerId) {
+      if (playerId.startsWith("Home_")) {
+        return 0x66B2FF;  // 파란색
+      } else {
+        return 0xC8A2C8;  // 라일락색
+      }
+    }
+
+    // 선수/공 객체들을 미리 만들어두기
+    const FIELD_LENGTH = 105;
+    const FIELD_WIDTH = 68;
+
+    // 선수 객체들을 저장할 곳 (선수 id → Three.js mesh 매핑)
+    const playerMeshes = {};
+    // 선수 id → 마지막으로 데이터 받은 시각(ms)
+    const playerLastUpdate = {};
+    const playerOriginalColors = {};
+
+
+    // 선수 하나를 나타낼 구체(sphere) 만드는 함수
+    function createPlayerMesh(color) {
+      const geometry = new THREE.SphereGeometry(1, 16, 16);  // 반지름 1
+      const material = new THREE.MeshBasicMaterial({ color });
+      return new THREE.Mesh(geometry, material);
+    }
+
+    // 공 하나 미리 만들어두기
+    function createBallMesh(color) {
+      const geometry = new THREE.SphereGeometry(1, 16, 16);
+      const material = new THREE.MeshBasicMaterial({ color });
+      return new THREE.Mesh(geometry, material);
+    }
+
+    const homeBallMesh = createBallMesh(0x000000);   // 검정 (Home)
+    const awayBallMesh = createBallMesh(0xffffff);   // 흰색 (Away)
+    scene.add(homeBallMesh);
+    scene.add(awayBallMesh);
+
+    // normalized 좌표를 Three.js 월드 좌표로 변환하는 함수
+    function toWorldCoords(normalizedX, normalizedY) {
+      const x = (normalizedX * FIELD_LENGTH) - (FIELD_LENGTH / 2);
+      const z = (normalizedY * FIELD_WIDTH) - (FIELD_WIDTH / 2);  // normalizedY에 대해서도 같은 방식으로 계산해보세요
+      return {x, z};
+    }
+
+    // 잔디 바닥 (초록색 평면)
+    const fieldGeometry = new THREE.PlaneGeometry(FIELD_LENGTH, FIELD_WIDTH);
+    const fieldMaterial = new THREE.MeshBasicMaterial({ color: 0x2e7d32 });
+    const fieldMesh = new THREE.Mesh(fieldGeometry, fieldMaterial);
+    fieldMesh.rotation.x = -Math.PI / 2;  // 평면을 눕혀서 바닥처럼 만듦
+    fieldMesh.position.y = -0.01;          // 선수보다 살짝 아래에 둬서 겹침 방지
+    scene.add(fieldMesh);
+
+    // 흰색 경계선
+    const corners = [
+      new THREE.Vector3(-FIELD_LENGTH/2, 0, -FIELD_WIDTH/2),
+      new THREE.Vector3(FIELD_LENGTH/2, 0, -FIELD_WIDTH/2),
+      new THREE.Vector3(FIELD_LENGTH/2, 0, FIELD_WIDTH/2),
+      new THREE.Vector3(-FIELD_LENGTH/2, 0, FIELD_WIDTH/2),
+      new THREE.Vector3(-FIELD_LENGTH/2, 0, -FIELD_WIDTH/2),  // 시작점으로 다시 돌아와서 사각형을 닫음
+    ];
+    const boundaryGeometry = new THREE.BufferGeometry().setFromPoints(corners);
+    const boundaryMaterial = new THREE.LineBasicMaterial({ color: 0xffffff });
+    const boundaryLine = new THREE.Line(boundaryGeometry, boundaryMaterial);
+    scene.add(boundaryLine);
+
+
+    // 숫자가 그려진 canvas를 만들고, 이를 텍스처로 사용하는 sprite를 생성
+    function createPlayerLabel(number) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 64;
+      canvas.height = 64;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "black";
+      ctx.font = "bold 48px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(number, 32, 32);
+      
+      const texture = new THREE.CanvasTexture(canvas);
+      const material = new THREE.SpriteMaterial({ map: texture, transparent: true }); //"선수 위치는 멀어서 작아 보여도, 번호만큼은 항상 읽기 쉽게 똑같은 크기로 고정하고 싶다 -> transparent false로! (이거 안됨 아직 안 고침)
+      const sprite = new THREE.Sprite(material);
+      sprite.scale.set(2, 2, 1);
+      return sprite;
+    }
+
+
+
+
+    // 애니메이션 루프 - 매 프레임 반복 실행됨
+    let frameCount = 0;
+
+    function animate() {
+      requestAnimationFrame(animate);
+      
+      // Home과 Away 둘 다 순회
+      for (const team of ["Home", "Away"]) {
+        const frame = latestFrames[team];
+        if (!frame) continue;  // 아직 이 팀 데이터가 안 왔으면 건너뜀
+        
+        const ballMesh = team === "Home" ? homeBallMesh : awayBallMesh;
+        if (frame.ball.x !== null && frame.ball.y !== null) {
+          const ballPos = toWorldCoords(frame.ball.x, frame.ball.y);
+          ballMesh.position.set(ballPos.x, 0.5, ballPos.z);
+        }
+        
+        frame.players.forEach((player) => {
+          if (!playerMeshes[player.id]) {
+            const color = getColorForTeam(player.id);
+            playerMeshes[player.id] = createPlayerMesh(color);
+            playerOriginalColors[player.id] = color;
+            
+            const number = player.id.split("_Player")[1];
+            const label = createPlayerLabel(number);
+            label.position.set(0, 1.3, 0);
+            playerMeshes[player.id].add(label);
+            
+            scene.add(playerMeshes[player.id]);
+          }
+          
+          const pos = toWorldCoords(player.x, player.y);
+          playerMeshes[player.id].position.set(pos.x, 0.5, pos.z);
+        });
+      }
+      
+      //   상태 표시 로직 (기존과 거의 동일, ballAge 부분만 팀별로)
+      const now = Date.now();
+      
+      for (const playerId in playerMeshes) {
+        const age = now - playerLastUpdate[playerId];
+        const mesh = playerMeshes[playerId];
+        if (age >= 1500) {
+          mesh.material.color.set(0xff0000);
+        } else if (age >= 100 && age < 1500) {
+          mesh.material.color.set(0xffff00);
+        } else {
+          mesh.material.color.set(playerOriginalColors[playerId]);
+        }
+      }
+      
+      for (const team of ["Home", "Away"]) {
+        const ballAge = now - ballLastUpdate[team];
+        const ballMesh = team === "Home" ? homeBallMesh : awayBallMesh;
+        const originalColor = team === "Home" ? 0x000000 : 0xffffff;
+        if (ballAge >= 500) {
+          ballMesh.material.color.set(0xff0000);
+        } else if (ballAge >= 100 && ballAge < 500) {
+          ballMesh.material.color.set(0xffff00);
+        } else {
+          ballMesh.material.color.set(originalColor);
+        }
+      }
+      
+      renderer.render(scene, camera);
+    }
+    animate();
+
+  </script>
+</body>
+</html>

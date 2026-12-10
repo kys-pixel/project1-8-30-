@@ -1,0 +1,24 @@
+# C++ 빌드 산출물
+week9~10/mutex_queue
+week9~10/mutex_queue_v2
+week9~10/packet_check
+week9~10/udp_receiver
+week9~10/queue_bench
+# Python
+__pycache__/
+*.pyc
+# 데이터 (Metrica 샘플 링크에서 받아서 사용)
+week2/*.csv
+
+# 필요없는 파일
+.vscode/
+c++rec,send/
+sample-data/
+
+
+# 일단 week~~ 형태로 push하지 말고 우리가 필요한 파일만 따로 정리해서
+# 올리는게 맞을거 같다는 생각이 든다 매우 강력하게
+
+_archive/
+sample-data/
+.vscode/
